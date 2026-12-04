@@ -17,7 +17,13 @@ open class CIFilterViewController: UIViewController {
 
     public var delegate: CIFilterViewControllerDelegate?
 
-    public var image: UIImage!
+    public var image: UIImage! {
+        didSet {
+            if isViewLoaded, collectionView != nil {
+                prepareImage()
+            }
+        }
+    }
     public var backgroundColor: UIColor = .black
     public var textColor: UIColor = .white
 
@@ -27,7 +33,14 @@ open class CIFilterViewController: UIViewController {
     private var doneButton = UIButton(type: .custom)
 
     private var selectedFilterIndex = 0
-    private var smallImage = UIImage()
+    private var smallImage: UIImage?
+    private var renderingRequestID: UUID?
+
+    // Internal so the asynchronous selection behavior can be tested deterministically.
+    // Renderers deliver their completion on the main thread.
+    var renderFilter: (UIImage, Filter, @escaping (UIImage) -> Void) -> Void = { image, filter, completion in
+        CIFilterService.shared.applyFilter(with: image, filter: filter, completion: completion)
+    }
 
     override open func viewDidLoad() {
         super.viewDidLoad()
@@ -51,7 +64,7 @@ open class CIFilterViewController: UIViewController {
         collectionView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor).isActive = true
         collectionView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor).isActive = true
         collectionView.heightAnchor.constraint(equalToConstant: 144).isActive = true
-        collectionView.register(UINib(nibName: "CIFilterCollectionViewCell", bundle: Bundle(for: self.classForCoder)), forCellWithReuseIdentifier: "CIFilterCollectionViewCell")
+        collectionView.register(UINib(nibName: "CIFilterCollectionViewCell", bundle: CIFilterResources.bundle), forCellWithReuseIdentifier: "CIFilterCollectionViewCell")
         collectionView.delegate = self
         collectionView.dataSource = self
         collectionView.showsHorizontalScrollIndicator = false
@@ -59,7 +72,7 @@ open class CIFilterViewController: UIViewController {
         imageView.translatesAutoresizingMaskIntoConstraints = false
         imageView.backgroundColor = .clear
         imageView.isUserInteractionEnabled = true
-        imageView.contentMode = .scaleAspectFill
+        imageView.contentMode = .scaleAspectFit
         imageView.image = image
         view.addSubview(imageView)
         let imageTop = imageView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor)
@@ -85,7 +98,7 @@ open class CIFilterViewController: UIViewController {
         let cancelLeading = cancelButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor)
         cancelLeading.constant = 20
         cancelLeading.isActive = true
-        cancelButton.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(cancelButtonTapped)))
+        cancelButton.addTarget(self, action: #selector(cancelButtonTapped), for: .touchUpInside)
 
         doneButton.setTitle("Done", for: .normal)
         doneButton.setTitleColor(textColor, for: .normal)
@@ -97,57 +110,78 @@ open class CIFilterViewController: UIViewController {
         let doneTrailing = doneButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor)
         doneTrailing.constant = -20
         doneTrailing.isActive = true
-        doneButton.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(doneButtontapped)))
+        doneButton.addTarget(self, action: #selector(doneButtonTapped), for: .touchUpInside)
 
-        smallImage = UIImage.resize(with: image, ratio: 0.2)
+        prepareImage()
+    }
+
+    private func prepareImage() {
+        renderingRequestID = nil
+        selectedFilterIndex = 0
+        imageView.image = image
+        doneButton.isEnabled = image != nil
+        if let sourceImage = image {
+            smallImage = UIImage.resize(with: sourceImage, ratio: 0.2)
+        } else {
+            smallImage = nil
+        }
+        collectionView.reloadData()
     }
 
     @objc private func cancelButtonTapped() {
+        renderingRequestID = nil
         delegate?.didCancel()
         dismiss(animated: true, completion: nil)
     }
 
-    @objc private func doneButtontapped() {
-        delegate?.didFinish(imageView.image!)
+    @objc private func doneButtonTapped() {
+        guard renderingRequestID == nil, let result = imageView.image else { return }
+        delegate?.didFinish(result)
         dismiss(animated: true, completion: nil)
     }
 
     @objc private func didSwipeLeft() {
-        if selectedFilterIndex == Filter.all.count - 1 {
-            selectedFilterIndex = 0
-            imageView.image = image
-        } else {
-            selectedFilterIndex += 1
-        }
-        if selectedFilterIndex != 0 {
-            applyFilterImageView()
-        }
-        collectionView.reloadData()
-        scrollTo(index: selectedFilterIndex)
+        guard !Filter.all.isEmpty else { return }
+        selectFilter(at: (selectedFilterIndex + 1) % Filter.all.count)
     }
 
     @objc private func didSwipeRight() {
-        if selectedFilterIndex == 0 {
-            selectedFilterIndex = Filter.all.count - 1
-        } else {
-            selectedFilterIndex -= 1
-        }
-        if selectedFilterIndex != 0 {
-            applyFilterImageView()
-        } else {
-            imageView.image = image
-        }
+        guard !Filter.all.isEmpty else { return }
+        selectFilter(at: (selectedFilterIndex + Filter.all.count - 1) % Filter.all.count)
+    }
+
+    private func selectFilter(at index: Int) {
+        guard Filter.all.indices.contains(index) else { return }
+        selectedFilterIndex = index
+        applyFilterImageView()
         collectionView.reloadData()
-        scrollTo(index: selectedFilterIndex)
+        scrollTo(index: index)
     }
 
     private func applyFilterImageView() {
+        // Invalidate every previous render, including when switching back to Normal.
+        renderingRequestID = nil
+        guard let sourceImage = image else {
+            imageView.image = nil
+            doneButton.isEnabled = false
+            return
+        }
+
         let filter = Filter.all[selectedFilterIndex]
-        DispatchQueue.global().async { [weak self] in
-            let filterd = CIFilterService.shared.applyFilter(with: self?.image ?? UIImage(), filter: filter)
-            DispatchQueue.main.async {
-                self?.imageView.image = filterd
-            }
+        guard filter.ciFilterName != nil else {
+            imageView.image = sourceImage
+            doneButton.isEnabled = true
+            return
+        }
+
+        let requestID = UUID()
+        renderingRequestID = requestID
+        doneButton.isEnabled = false
+        renderFilter(sourceImage, filter) { [weak self] filteredImage in
+            guard let self = self, self.renderingRequestID == requestID else { return }
+            self.imageView.image = filteredImage
+            self.renderingRequestID = nil
+            self.doneButton.isEnabled = true
         }
     }
 
@@ -159,12 +193,14 @@ extension CIFilterViewController: UICollectionViewDataSource, UICollectionViewDe
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "CIFilterCollectionViewCell", for: indexPath) as! CIFilterCollectionViewCell
         let filter = Filter.all[indexPath.row]
         let isSelected = indexPath.row == selectedFilterIndex
-        cell.configure(filter: filter, textColor: textColor, isSelected: isSelected)
-        DispatchQueue.global().async { [weak self, weak cell] in
-            var filteredImage = self?.smallImage
-            filteredImage = CIFilterService.shared.applyFilter(with: filteredImage!, filter: filter)
+        let requestID = cell.configure(filter: filter, textColor: textColor, isSelected: isSelected)
+        guard let sourceImage = smallImage else { return cell }
+        DispatchQueue.global(qos: .utility).async { [weak cell] in
+            let filteredImage = autoreleasepool {
+                CIFilterService.shared.applyFilter(with: sourceImage, filter: filter)
+            }
             DispatchQueue.main.async {
-                cell?.setImage(with: filteredImage)
+                cell?.setImage(with: filteredImage, for: requestID)
             }
         }
         return cell
@@ -175,13 +211,29 @@ extension CIFilterViewController: UICollectionViewDataSource, UICollectionViewDe
     }
 
     public func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        selectedFilterIndex = indexPath.row
-        applyFilterImageView()
-        scrollTo(index: indexPath.item)
-        collectionView.reloadData()
+        selectFilter(at: indexPath.item)
     }
     func scrollTo(index: Int) {
+        guard index >= 0, index < collectionView.numberOfItems(inSection: 0) else { return }
         let indexPath = IndexPath(item: index, section: 0)
         collectionView.scrollToItem(at: indexPath, at: .centeredHorizontally, animated: true)
+    }
+}
+
+enum CIFilterResources {
+    static var bundle: Bundle {
+        #if SWIFT_PACKAGE
+        return .module
+        #else
+        let frameworkBundle = Bundle(for: CIFilterViewController.self)
+        // CocoaPods uses a resource bundle; Carthage/manual frameworks embed the nib directly.
+        for bundle in [frameworkBundle, Bundle.main] {
+            if let url = bundle.url(forResource: "CIFilterImageResources", withExtension: "bundle"),
+                let resources = Bundle(url: url) {
+                return resources
+            }
+        }
+        return frameworkBundle
+        #endif
     }
 }

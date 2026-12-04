@@ -27,4 +27,7 @@ Pod::Spec.new do |s|
   s.ios.deployment_target = '11.4'
   s.swift_version = '5.0'
   s.source_files  = 'CIFilterImage/**/*.swift'
+  s.resource_bundles = {
+    'CIFilterImageResources' => ['CIFilterImage/Sources/*.xib']
+  }
 end

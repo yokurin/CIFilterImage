@@ -55,6 +55,10 @@ build
 # Carthage
 Carthage
 
+# Swift Package Manager
+.build/
+.swiftpm/
+
 ### AppCode ###
 # Covers JetBrains IDEs: IntelliJ, RubyMine, PhpStorm, AppCode
 
