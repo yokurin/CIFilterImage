@@ -17,7 +17,7 @@ final class CIFilterViewControllerTests: XCTestCase {
         controller.collectionView(collection, didSelectItemAt: IndexPath(item: 2, section: 0))
         XCTAssertEqual(completions.count, 2)
         XCTAssertFalse(done.isEnabled)
-        done.sendActions(for: .touchUpInside)
+        try invokeTouchUpInsideAction(on: done, target: controller)
         XCTAssertNil(delegate.finishedImage)
 
         let latestImage = makeImage(color: .blue)
@@ -26,8 +26,9 @@ final class CIFilterViewControllerTests: XCTestCase {
 
         XCTAssertTrue(preview.image === latestImage)
         XCTAssertTrue(done.isEnabled)
-        done.sendActions(for: .touchUpInside)
+        try invokeTouchUpInsideAction(on: done, target: controller)
         XCTAssertTrue(delegate.finishedImage === latestImage)
+        XCTAssertEqual(delegate.finishCallCount, 1)
     }
 
     func testReturningToNormalInvalidatesPendingRender() throws {
@@ -116,6 +117,16 @@ final class CIFilterViewControllerTests: XCTestCase {
         return try XCTUnwrap(controller.view.subviews.compactMap { $0 as? UIButton }.first { $0.title(for: .normal) == "Done" })
     }
 
+    private func invokeTouchUpInsideAction(on button: UIButton, target: NSObject) throws {
+        // SwiftPM's hostless tests do not run UIApplication's action dispatcher.
+        // Verify the real event wiring, then invoke that registered selector directly.
+        let actions = try XCTUnwrap(button.actions(forTarget: target, forControlEvent: .touchUpInside))
+        XCTAssertEqual(actions.count, 1)
+        let selector = NSSelectorFromString(try XCTUnwrap(actions.first))
+        XCTAssertTrue(target.responds(to: selector))
+        _ = target.perform(selector)
+    }
+
     private func makeImage(color: UIColor) -> UIImage {
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1
@@ -130,8 +141,10 @@ private final class SubclassedFilterViewController: CIFilterViewController {}
 
 private final class DelegateSpy: CIFilterViewControllerDelegate {
     var finishedImage: UIImage?
+    var finishCallCount = 0
 
     func didFinish(_ image: UIImage) {
+        finishCallCount += 1
         finishedImage = image
     }
 
