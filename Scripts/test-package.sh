@@ -10,7 +10,7 @@ cp "$task_repo_root/Package.swift" "$task_package_dir/Package.swift"
 cp -R "$task_repo_root/CIFilterImage" "$task_repo_root/Tests" "$task_package_dir/"
 cd "$task_package_dir"
 
-xcodebuild -workspace . -list -json > "$task_package_dir/schemes.json"
+xcodebuild -workspace . -sdk iphonesimulator -list -json > "$task_package_dir/schemes.json"
 cat "$task_package_dir/schemes.json"
 task_test_scheme="$(python3 - "$task_package_dir/schemes.json" <<'PY'
 import json
@@ -37,7 +37,9 @@ PY
 xcodebuild \
   -workspace . \
   -scheme "$task_test_scheme" \
+  -sdk iphonesimulator \
   -destination "${CIFILTERIMAGE_TEST_DESTINATION:-platform=iOS Simulator,name=iPhone 16,OS=latest}" \
+  -parallel-testing-enabled NO \
   -derivedDataPath "$task_package_dir/DerivedData" \
   test \
   CODE_SIGNING_ALLOWED=NO \
