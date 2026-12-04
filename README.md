@@ -59,6 +59,17 @@ extension ViewController: CIFilterViewControllerDelegate {
 - Swift 5.0+
 
 ## Installation
+### Swift Package Manager
+
+In Xcode, choose **File → Add Package Dependencies** and enter:
+
+```
+https://github.com/yokurin/CIFilterImage.git
+```
+
+Until a new release is tagged, select the `master` branch and add the `CIFilterImage` product.
+Swift Package Manager installation requires Xcode 12 or later. The package includes the filter-cell resource automatically.
+
 ### CocoaPods
 
 CIFilterImage is available through [CocoaPods](https://cocoapods.org). To install
@@ -78,6 +89,29 @@ github "yokurin/CIFilterImage"
 ```
 
 and run `carthage update`
+
+## Filtering behavior
+
+Set `image` before presenting the controller. If no image is set, Done remains disabled.
+Filtering preserves the source image's pixel dimensions, scale, and orientation. An unsupported filter or an image that Core Image cannot render returns the original image.
+
+Done is disabled while the selected filter is rendering, so the delegate receives the completed full-resolution selection. Changing the filter or source image ignores results from older requests. The preview fits the entire image without cropping it.
+
+## Development and tests
+
+On a Mac with Xcode and an iOS Simulator installed, run:
+
+```sh
+bash Scripts/test-package.sh
+```
+
+The script defaults to the latest available iPhone 16 simulator. To select another installed device:
+
+```sh
+CIFILTERIMAGE_TEST_DESTINATION='platform=iOS Simulator,name=iPhone 15,OS=latest' bash Scripts/test-package.sh
+```
+
+The regression suite covers image orientation and scale, invalid filters and empty images, tiny thumbnails, stale asynchronous results, reused cells, and nib loading from subclasses. CI also builds the existing framework project for CocoaPods/Carthage source compatibility.
 
 ## Author
 

@@ -21,7 +21,7 @@ public struct Filter {
 
 extension Filter: Equatable {
     public static func ==(lhs: Filter, rhs: Filter) -> Bool {
-        return lhs.name == rhs.name
+        return lhs.name == rhs.name && lhs.ciFilterName == rhs.ciFilterName
     }
 }
 

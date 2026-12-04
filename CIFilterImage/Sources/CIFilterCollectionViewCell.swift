@@ -12,19 +12,27 @@ class CIFilterCollectionViewCell: UICollectionViewCell {
 
     @IBOutlet private var filterNameLabel: UILabel!
     @IBOutlet private var imageView: UIImageView!
+    private var imageRequestID = UUID()
 
     override func prepareForReuse() {
-        imageView.image = nil
         super.prepareForReuse()
+        imageRequestID = UUID()
+        imageView.image = nil
+        filterNameLabel.text = nil
     }
 
-    func configure(filter: Filter, textColor: UIColor, isSelected: Bool) {
+    @discardableResult
+    func configure(filter: Filter, textColor: UIColor, isSelected: Bool) -> UUID {
+        imageRequestID = UUID()
+        imageView.image = nil
         filterNameLabel.text = filter.name
         filterNameLabel.textColor = textColor
         filterNameLabel.font = isSelected ? UIFont.boldSystemFont(ofSize: 14) : UIFont.systemFont(ofSize: 14, weight: .thin)
+        return imageRequestID
     }
 
-    func setImage(with image: UIImage?) {
+    func setImage(with image: UIImage?, for requestID: UUID) {
+        guard imageRequestID == requestID else { return }
         imageView.image = image
     }
 }
